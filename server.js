@@ -617,6 +617,18 @@ async function setupPool(name, base, store, alertsTable) {
         }
     });
 
+    // Remove one deposit entry from the list by its tabId.
+    app.post(base + '/remove-alert', async (req, res) => {
+        try {
+            const { tabId } = req.body || {};
+            if (!tabId) return res.json({ ok: false, error: 'tabId required' });
+            await pool.query('DELETE FROM ' + alertsTable + ' WHERE tab_id = $1', [tabId]);
+            res.json({ ok: true });
+        } catch (e) {
+            res.status(500).json({ ok: false });
+        }
+    });
+
     app.get(base + '/alerts', async (req, res) => {
         try {
             const { rows } = await pool.query(
@@ -1521,6 +1533,11 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
         <button class="abtn-clear" id="clear-btn">&#128260; Deposit / Clear</button>
     </div>
 
+    <div class="abtn-row" style="margin-bottom:10px">
+        <input id="rm-input" type="number" min="1" placeholder="Remove number..." style="flex:1;background:#161b22;border:1px solid #30363d;color:#e6edf3;padding:10px 12px;border-radius:8px;font-size:13px;outline:none">
+        <button class="abtn-clear" id="rm-btn" style="flex:0 0 auto;white-space:nowrap">&#10005; Remove</button>
+    </div>
+
     <div class="apanel" id="apanel">
         <button class="ahide" id="hide-btn">&#128274; Hide IDs &amp; Numbers</button>
         <div id="acontainer"><div class="aempty">No low balance accounts yet...</div></div>
@@ -1946,6 +1963,7 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
         }
 
         _boxes = boxes;
+        _unique = unique;
 
         container.innerHTML = boxes.map(function(box, bi) {
             var full = box.length >= BOX_SIZE;
@@ -1959,7 +1977,7 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
                     (p.phone
                         ? '<div class="achip"><div class="achip-ph">' + p.phone + '</div></div>'
                         : '') +
-                    '</div><div class="anum">' + (ri + 1) + '</div></div>';
+                    '</div><div class="anum">' + (bi * BOX_SIZE + ri + 1) + '</div></div>';
             }).join('');
 
             var saveBtn = full
@@ -2011,6 +2029,7 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
     }
 
     var _boxes = [];
+    var _unique = [];
 
     function parseIdForPrint(tabId) {
         var m = tabId.match(/ID:\\s*(\\S+)\\s*\\(([^)]+)\\)/);
@@ -2139,6 +2158,32 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
         document.getElementById('apanel').style.display = 'none';
         document.getElementById('view-btn').style.display = 'flex';
         panelOpen = false;
+    });
+
+    function removeByNumber() {
+        var n = parseInt(document.getElementById('rm-input').value, 10);
+        if (!n || n < 1 || n > _unique.length) {
+            alert('Enter a valid number from the list (1 to ' + _unique.length + ').');
+            return;
+        }
+        var entry = _unique[n - 1];
+        if (!entry) { alert('Not found.'); return; }
+        fetch('${base}/remove-alert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tabId: entry.tabId })
+        })
+        .then(function(r) { return r.json(); })
+        .then(function() {
+            document.getElementById('rm-input').value = '';
+            pollAlerts();
+        })
+        .catch(function() { alert('Error removing.'); });
+    }
+
+    document.getElementById('rm-btn').addEventListener('click', removeByNumber);
+    document.getElementById('rm-input').addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') removeByNumber();
     });
 
     document.getElementById('clear-btn').addEventListener('click', function() {
