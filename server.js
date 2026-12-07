@@ -913,6 +913,33 @@ updateHB();
         }
     });
 
+    // Manually send a waiting (24h) number back to free accounts now.
+    app.post(base + '/return-account', async (req, res) => {
+        try {
+            const { phone } = req.body || {};
+            if (!phone) return res.json({ success: false, error: 'Phone required.' });
+
+            const accounts = await store.getAccounts();
+            const account = accounts.find(a => a.phone === phone);
+            if (!account) return res.json({ success: false, error: 'Account not found.' });
+
+            await store.updateAccount(phone, {
+                status: 'FREE',
+                logoutTime: null,
+                logoutTimeStr: null,
+                lastHeartbeat: null,
+                inUseSince: null,
+                tabId: null,
+                freedAt: Date.now()
+            });
+
+            return res.json({ success: true });
+        } catch (e) {
+            console.error('return-account error:', e);
+            res.status(500).json({ success: false, error: 'Server error' });
+        }
+    });
+
     app.get(base + '/view/waiting', async (req, res) => {
         try {
             const accounts = await store.getAccounts();
@@ -941,6 +968,7 @@ updateHB();
                         <div class="rs" id="cd-${i}">calculating...</div>
                         ${r.logoutTimeStr ? `<div class="rn2">${r.logoutTimeStr}</div>` : ''}
                     </div>
+                    <button class="retbtn" onclick="returnNum('${r.phone}', this)">Return</button>
                 </div>`
             ).join('') || '<div class="empty">No accounts</div>';
 
@@ -967,6 +995,8 @@ body{font-family:sans-serif;background:#04060a;padding:20px;min-height:100vh}
 .rs{font-size:11px;color:#fbbf24;margin-top:3px}
 .empty{padding:40px;text-align:center;color:#4b5563;font-size:13px}
 .hidden{display:none}
+.retbtn{background:#0d2a1a;border:1px solid #1f5c38;color:#3fb950;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.retbtn:disabled{opacity:.5;cursor:default}
 </style>
 </head>
 <body>
@@ -1016,6 +1046,32 @@ function filterRows(q) {
     document.querySelectorAll('.row').forEach(r => {
         r.classList.toggle('hidden', q !== '' && !r.dataset.phone.includes(q));
     });
+}
+
+async function returnNum(phone, btn) {
+    if (!confirm('Return ' + phone + ' to free accounts now?')) return;
+    btn.disabled = true;
+    btn.textContent = 'Returning...';
+    try {
+        const resp = await fetch('${base}/return-account', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: phone })
+        });
+        const d = await resp.json();
+        if (d.success) {
+            const row = btn.closest('.row');
+            if (row) row.remove();
+        } else {
+            btn.disabled = false;
+            btn.textContent = 'Return';
+            alert(d.error || 'Could not return the number.');
+        }
+    } catch (e) {
+        btn.disabled = false;
+        btn.textContent = 'Return';
+        alert('Network error.');
+    }
 }
 
 setInterval(updateCD, 1000);
@@ -1370,6 +1426,7 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
 .achip-id{font-size:13px;font-weight:800;color:#e6edf3}
 .achip-ph{font-size:11px;font-weight:600;color:#e6edf3;font-family:monospace}
 .anum{font-size:11px;font-weight:800;color:#4b5563;min-width:20px;text-align:right}
+.acopy{background:#13233f;border:1px solid #2a4a7a;color:#8fb8ff;padding:6px 12px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
 .aempty{padding:20px;text-align:center;color:#4b5563;font-size:13px}
 .footer{display:flex;justify-content:space-between;align-items:center;margin-top:14px}
 .tick{font-size:11px;color:#3fb950;font-family:monospace;opacity:0.7}
@@ -1810,6 +1867,36 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
         };
     }
 
+    function flashCopied(btn) {
+        var o = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(function() { btn.textContent = o; }, 1200);
+    }
+
+    function fallbackCopy(text, btn) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); flashCopied(btn); } catch (e) {}
+        document.body.removeChild(ta);
+    }
+
+    // Copy ONLY the ID (e.g. "1231024=25"), not the phone number.
+    function copyText(btn) {
+        var text = btn.getAttribute('data-id') || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(
+                function() { flashCopied(btn); },
+                function() { fallbackCopy(text, btn); }
+            );
+        } else {
+            fallbackCopy(text, btn);
+        }
+    }
+
     function renderAlerts(data) {
         var container = document.getElementById('acontainer');
         var unique = [];
@@ -1847,7 +1934,9 @@ body{font-family:sans-serif;background:#04060a;min-height:100vh;display:flex;ali
                     (p.phone
                         ? '<div class="achip"><div class="achip-ph">' + p.phone + '</div></div>'
                         : '') +
-                    '</div><div class="anum">' + (ri + 1) + '</div></div>';
+                    '</div>' +
+                    '<button class="acopy" onclick="copyText(this)" data-id="' + p.id + '">Copy</button>' +
+                    '<div class="anum">' + (ri + 1) + '</div></div>';
             }).join('');
 
             var saveBtn = full
